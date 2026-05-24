@@ -5,7 +5,6 @@
   <title>Pad Jumper</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-
     body {
       background: #111;
       display: flex;
@@ -14,326 +13,534 @@
       min-height: 100vh;
       font-family: monospace;
     }
-
-    /* wrapper holds canvas + HTML overlays stacked on top */
     #wrap {
       position: relative;
       width: 400px;
       height: 600px;
+      overflow: hidden;
     }
-
     canvas {
       position: absolute;
       top: 0; left: 0;
       display: block;
     }
-
-    /* shared overlay panel */
+    /* ── Overlay panels (real HTML so buttons are clickable) ── */
     .panel {
       position: absolute;
       top: 0; left: 0;
       width: 100%; height: 100%;
-      background: rgba(10, 10, 30, 0.90);
+      background: rgba(8, 8, 24, 0.93);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 12px;
+      gap: 10px;
       color: #fff;
     }
-
-    .panel h1 {
-      font-size: 2.8rem;
-      letter-spacing: 4px;
-      margin-bottom: 6px;
-    }
-
-    .panel p {
-      font-size: 0.95rem;
-      color: #aaa;
-      text-align: center;
-      line-height: 1.7;
-    }
-
-    .panel .keys {
-      font-size: 1rem;
-      color: #ffdd44;
-      margin: 4px 0 16px;
-    }
-
+    .panel h1 { font-size: 2.6rem; letter-spacing: 4px; }
+    .panel .sub { font-size: 0.88rem; color: #aaa; text-align: center; line-height: 1.8; }
+    .panel .ctl { font-size: 1rem; color: #ffdd44; margin: 4px 0 14px; }
+    .sc  { font-size: 1.05rem; color: #ddd; }
+    .tot { font-size: 1.3rem;  color: #ffdd44; font-weight: bold; margin: 4px 0; }
     .btn {
       background: #33aaff;
       color: #111;
       border: none;
-      padding: 14px 52px;
-      font-size: 1.15rem;
+      padding: 13px 50px;
+      font-size: 1.1rem;
       font-family: monospace;
       font-weight: bold;
       letter-spacing: 3px;
       border-radius: 6px;
       cursor: pointer;
-      margin-top: 8px;
+      margin-top: 10px;
     }
     .btn:hover { background: #66ccff; }
-
-    .score-line {
-      font-size: 1.2rem;
-      color: #fff;
-    }
-
     .hidden { display: none; }
   </style>
 </head>
 <body>
-
 <div id="wrap">
+
   <canvas id="c" width="400" height="600"></canvas>
 
-  <!-- ── Start screen ── -->
+  <!-- Start screen -->
   <div id="menuPanel" class="panel">
     <h1 style="color:#33aaff">PAD JUMPER</h1>
-    <p>Bounce on every pad to go higher.<br>Miss a pad and fall — you lose!</p>
-    <p class="keys">A &nbsp;=&nbsp; move left &nbsp;&nbsp; D &nbsp;=&nbsp; move right</p>
+    <p class="sub">
+      Bounce on pads — go as high as you can!<br>
+      Grab gold coins for <span style="color:#ffd700">+50 pts</span> each.<br>
+      Avoid the <span style="color:#cc44ff">black holes</span> — they will kill you!
+    </p>
+    <p class="ctl">A &nbsp;=&nbsp; left &nbsp;&nbsp;&nbsp; D &nbsp;=&nbsp; right</p>
     <button class="btn" id="startBtn">START</button>
   </div>
 
-  <!-- ── Game-over screen ── -->
+  <!-- Game-over screen -->
   <div id="overPanel" class="panel hidden">
     <h1 style="color:#ff3333">GAME OVER</h1>
-    <p id="overScore" class="score-line">Height: 0</p>
-    <p id="overBest"  class="score-line">Best: 0</p>
-    <button class="btn" id="retryBtn" style="margin-top:18px">RETRY</button>
+    <p id="ovH"  class="sc">Height: 0 m</p>
+    <p id="ovC"  class="sc">Coin Bonus: +0 pts</p>
+    <p id="ovT"  class="tot">Total: 0 pts</p>
+    <p id="ovB"  class="sc" style="color:#888">Best: 0 pts</p>
+    <button class="btn" id="retryBtn" style="margin-top:16px">RETRY</button>
   </div>
-</div>
 
+</div>
 <script>
 (function () {
+  "use strict";
 
-  /* ── Canvas setup ─────────────────────────────────────────────────────── */
-  var canvas = document.getElementById('c');
-  var ctx    = canvas.getContext('2d');
+  /* ── canvas ─────────────────────────────────────────────────────────────── */
+  var C   = document.getElementById('c');
+  var ctx = C.getContext('2d');
   var W = 400, H = 600;
 
-  /* ── DOM refs ─────────────────────────────────────────────────────────── */
-  var menuPanel  = document.getElementById('menuPanel');
-  var overPanel  = document.getElementById('overPanel');
-  var overScore  = document.getElementById('overScore');
-  var overBest   = document.getElementById('overBest');
+  /* ── DOM refs ───────────────────────────────────────────────────────────── */
+  var menuPanel = document.getElementById('menuPanel');
+  var overPanel = document.getElementById('overPanel');
+  var ovH = document.getElementById('ovH');
+  var ovC = document.getElementById('ovC');
+  var ovT = document.getElementById('ovT');
+  var ovB = document.getElementById('ovB');
 
-  /* ── Game variables ───────────────────────────────────────────────────── */
-  var best    = 0;
-  var state   = 'menu';   // 'menu' | 'playing' | 'dead'
-  var player  = null;
-  var pads    = null;
-  var camY    = 0;        // world-Y of screen top edge
-  var score   = 0;
+  /* ── game variables (declared here, set in beginGame) ───────────────────── */
+  var state;          // 'menu' | 'playing' | 'dead'
+  var player;
+  var pads;
+  var coins;
+  var holes;
+  var toasts;         // floating text notifications
 
-  var GRAVITY   = 0.42;
-  var MOVE_SPD  = 5;
-  var BASE_JUMP = 13;    // px/frame upward on first bounce
-  var BONUS     = 0.45;  // extra px/frame per additional bounce
-  var MAX_JUMP  = 28;    // cap
+  var camY;           // world-Y of screen top edge
+  var score;          // height score
+  var bonus;          // coin bonus score
+  var best;           // all-time best total
+  var prevBest;       // best at start of this run
+  var newBestShown;
+  var lastMilestone;  // last 5000m milestone announced
+  var nextCoinY;      // world-Y where next coin+hole cluster spawns
 
-  /* ── Keyboard ─────────────────────────────────────────────────────────── */
+  best  = 0;
+  state = 'menu';
+
+  /* ── constants ──────────────────────────────────────────────────────────── */
+  var GRAVITY  = 0.42;
+  var SPEED    = 5;
+  var JUMP0    = 13;   // base upward velocity
+  var JBONUS   = 0.45; // added per bounce
+  var JMAX     = 28;   // cap
+
+  /* ── keyboard ───────────────────────────────────────────────────────────── */
   var keys = {};
-  document.addEventListener('keydown', function (e) { keys[e.key.toLowerCase()] = true; });
+  document.addEventListener('keydown', function (e) { keys[e.key.toLowerCase()] = true;  });
   document.addEventListener('keyup',   function (e) { keys[e.key.toLowerCase()] = false; });
 
-  /* ── Buttons ──────────────────────────────────────────────────────────── */
+  /* ── buttons ────────────────────────────────────────────────────────────── */
   document.getElementById('startBtn').addEventListener('click', function () {
     menuPanel.classList.add('hidden');
     beginGame();
   });
-
   document.getElementById('retryBtn').addEventListener('click', function () {
     overPanel.classList.add('hidden');
     beginGame();
   });
 
-  /* ── Begin / reset ────────────────────────────────────────────────────── */
+  /* ── helpers ────────────────────────────────────────────────────────────── */
+  function rnd(lo, hi) { return lo + Math.random() * (hi - lo); }
+
+  function makePad(wy) {
+    return { x: 15 + rnd(0, W - 110), y: wy, w: 65 + rnd(0, 30), h: 14, used: false, flash: 0 };
+  }
+
+  /* ── begin / reset game ─────────────────────────────────────────────────── */
   function beginGame() {
-    score  = 0;
-    camY   = 0;
+    score        = 0;
+    bonus        = 0;
+    camY         = 0;
+    prevBest     = best;
+    newBestShown = false;
+    lastMilestone = 0;
+    nextCoinY    = (H - 200) - 3500; // first cluster around score ~400m
 
     player = {
-      x:       W / 2 - 16,
-      y:       H - 200,   // world-Y (smaller = higher up)
-      w:       32,
-      h:       32,
-      vx:      0,
-      vy:      -BASE_JUMP,  // already launched upward
+      x: W / 2 - 16, y: H - 200,
+      w: 32, h: 32,
+      vx: 0, vy: -JUMP0,
       bounces: 0
     };
 
-    pads = [];
+    pads  = [];
+    coins = [];
+    holes = [];
+    toasts = [];
 
-    // Wide safe pad right below the player's start position
-    pads.push({ x: W / 2 - 65, y: H - 145, w: 130, h: 14, used: true,  flash: 0 });
+    /* wide safe starting pad below player */
+    pads.push({ x: W / 2 - 65, y: H - 145, w: 130, h: 14, used: true, flash: 0 });
 
-    // Pre-seed pads going upward
+    /* pre-seed pads going upward */
     var ty = H - 145;
-    for (var i = 0; i < 40; i++) {
-      ty -= 80 + Math.random() * 55;
+    for (var i = 0; i < 45; i++) {
+      ty -= rnd(78, 120);
       pads.push(makePad(ty));
     }
 
     state = 'playing';
   }
 
-  function makePad(worldY) {
-    return {
-      x:    15 + Math.random() * (W - 110),
-      y:    worldY,
-      w:    65  + Math.random() * 30,
-      h:    14,
-      used: false,
-      flash: 0
-    };
+  /* ── spawn a gold coin + black hole cluster ─────────────────────────────── */
+  function spawnCluster(wy) {
+    var cx = rnd(50, W - 50);
+
+    /* black hole offset left or right of coin */
+    var dir  = (Math.random() > 0.5) ? 1 : -1;
+    var hx   = cx + dir * rnd(68, 110);
+    if (hx < 36)     hx = cx + 80;
+    if (hx > W - 36) hx = cx - 80;
+    var hy = wy + rnd(-30, 30);
+
+    coins.push({ x: cx, y: wy, r: 14, collected: false, pulse: rnd(0, 6) });
+    holes.push({ x: hx, y: hy, r: 22, angle: rnd(0, 6) });
   }
 
-  /* ── Update ───────────────────────────────────────────────────────────── */
+  /* ── add a floating toast notification ─────────────────────────────────── */
+  function toast(text, sx, sy, color, size) {
+    toasts.push({ text: text, x: sx, y: sy, color: color || '#fff', size: size || 18, alpha: 1 });
+  }
+
+  /* ── end the game ───────────────────────────────────────────────────────── */
+  function die() {
+    var total = score + bonus;
+    if (total > best) best = total;
+    ovH.textContent = 'Height: ' + score + ' m';
+    ovC.textContent = 'Coin Bonus: +' + bonus + ' pts';
+    ovT.textContent = 'Total: ' + total + ' pts';
+    ovB.textContent = 'Best: '  + best  + ' pts';
+    overPanel.classList.remove('hidden');
+    state = 'dead';
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════════
+     UPDATE
+  ══════════════════════════════════════════════════════════════════════════ */
   function update() {
     if (state !== 'playing') return;
 
-    /* horizontal input */
-    if (keys['a']) {
-      player.vx = -MOVE_SPD;
-    } else if (keys['d']) {
-      player.vx = MOVE_SPD;
-    } else {
-      player.vx *= 0.72;
-    }
+    /* input */
+    if      (keys['a']) { player.vx = -SPEED; }
+    else if (keys['d']) { player.vx =  SPEED; }
+    else                { player.vx *= 0.72;  }
 
     /* physics */
     player.vy += GRAVITY;
     player.x  += player.vx;
     player.y  += player.vy;
 
-    /* horizontal wrap */
-    if (player.x > W)             player.x = -player.w;
-    if (player.x + player.w < 0)  player.x = W;
+    /* wrap horizontally */
+    if (player.x > W)            player.x = -player.w;
+    if (player.x + player.w < 0) player.x = W;
 
-    /* camera scrolls up only */
-    var screenY = player.y - camY;
-    if (screenY < H * 0.38) {
-      camY = player.y - H * 0.38;
-    }
+    /* camera — only scroll upward */
+    if (player.y - camY < H * 0.38) camY = player.y - H * 0.38;
 
-    /* score = how high the player has climbed */
+    /* height score */
     var h = Math.floor(Math.max(0, (H - 200 - player.y) / 7));
     if (h > score) score = h;
 
-    /* pad collision — only while falling */
+    /* pad bounce */
     if (player.vy > 0) {
-      var feet     = player.y + player.h;
-      var prevFeet = feet - player.vy;
-
+      var feet = player.y + player.h;
+      var prev = feet - player.vy;
       for (var i = 0; i < pads.length; i++) {
         var p = pads[i];
         if (p.used) continue;
-
-        if (
-          player.x + player.w > p.x &&
-          player.x             < p.x + p.w &&
-          feet     >= p.y &&
-          prevFeet <= p.y + p.h
-        ) {
+        if (player.x + player.w > p.x && player.x < p.x + p.w &&
+            feet >= p.y && prev <= p.y + p.h) {
           player.y  = p.y - player.h;
-          var power = BASE_JUMP + player.bounces * BONUS;
-          if (power > MAX_JUMP) power = MAX_JUMP;
-          player.vy = -power;
-          p.used    = true;
-          p.flash   = 18;
+          var pwr = JUMP0 + player.bounces * JBONUS;
+          if (pwr > JMAX) pwr = JMAX;
+          player.vy = -pwr;
+          p.used = true;
+          p.flash = 18;
           player.bounces++;
           break;
         }
       }
     }
 
-    /* tick flash timers */
-    for (var i = 0; i < pads.length; i++) {
-      if (pads[i].flash > 0) pads[i].flash--;
+    /* pad flash countdown */
+    for (var i = 0; i < pads.length; i++) if (pads[i].flash > 0) pads[i].flash--;
+
+    /* coin pulse */
+    for (var i = 0; i < coins.length; i++) coins[i].pulse += 0.07;
+
+    /* black hole rotation */
+    for (var i = 0; i < holes.length; i++) holes[i].angle += 0.04;
+
+    var pcx = player.x + player.w / 2;
+    var pcy = player.y + player.h / 2;
+
+    /* black hole gravity pull + death */
+    for (var i = 0; i < holes.length; i++) {
+      var hole = holes[i];
+      var dx = pcx - hole.x;
+      var dy = pcy - hole.y;
+      var d  = Math.sqrt(dx * dx + dy * dy);
+      if (d < hole.r) { die(); return; }               /* sucked in → dead */
+      var pullR = hole.r * 3.8;
+      if (d < pullR && d > 0) {
+        var str = (1 - d / pullR) * 0.24;
+        player.vx -= (dx / d) * str;
+        player.vy -= (dy / d) * str;
+      }
     }
 
-    /* stream more pads above the topmost existing pad */
-    var topY = H + 9999;
-    for (var i = 0; i < pads.length; i++) {
-      if (pads[i].y < topY) topY = pads[i].y;
+    /* coin collection */
+    for (var i = 0; i < coins.length; i++) {
+      var coin = coins[i];
+      if (coin.collected) continue;
+      var dx = pcx - coin.x;
+      var dy = pcy - coin.y;
+      var d  = Math.sqrt(dx * dx + dy * dy);
+      if (d < coin.r + player.w * 0.4) {
+        coin.collected = true;
+        bonus += 50;
+        toast('+50 POINTS!', coin.x, coin.y - camY, '#ffd700', 20);
+      }
     }
+
+    /* spawn coin+hole cluster as player climbs */
+    if (nextCoinY > camY - H * 1.4) {
+      spawnCluster(nextCoinY);
+      nextCoinY -= rnd(3000, 5000);
+    }
+
+    /* NEW BEST notification */
+    var total = score + bonus;
+    if (!newBestShown && prevBest > 0 && total > prevBest) {
+      newBestShown = true;
+      toast('NEW BEST REACHED!', W / 2, 105, '#ff7744', 21);
+    }
+
+    /* milestone every 5000 m */
+    var ms = Math.floor(score / 5000);
+    if (ms > lastMilestone) {
+      lastMilestone = ms;
+      toast('You reached ' + (ms * 5000) + ' m!', W / 2, H * 0.42, '#ffdd44', 20);
+    }
+
+    /* advance / fade toasts */
+    var live = [];
+    for (var i = 0; i < toasts.length; i++) {
+      var t = toasts[i];
+      t.y    -= 1.4;
+      t.alpha -= 0.007;
+      if (t.alpha > 0) live.push(t);
+    }
+    toasts = live;
+
+    /* stream new pads above topmost */
+    var topY = 999999;
+    for (var i = 0; i < pads.length; i++) if (pads[i].y < topY) topY = pads[i].y;
     while (topY > camY - H * 2.2) {
-      topY -= 80 + Math.random() * 55;
+      topY -= rnd(78, 120);
       pads.push(makePad(topY));
     }
 
-    /* remove pads that have scrolled far below the screen */
-    var kept = [];
-    for (var i = 0; i < pads.length; i++) {
-      if (pads[i].y < camY + H + 300) kept.push(pads[i]);
-    }
-    pads = kept;
+    /* cull objects below camera */
+    var lim = camY + H + 400;
+    var kp = [], kc = [], kh = [];
+    for (var i = 0; i < pads.length;  i++) if (pads[i].y  < lim) kp.push(pads[i]);
+    for (var i = 0; i < coins.length; i++) if (!coins[i].collected && coins[i].y < lim) kc.push(coins[i]);
+    for (var i = 0; i < holes.length; i++) if (holes[i].y < lim) kh.push(holes[i]);
+    pads = kp; coins = kc; holes = kh;
 
-    /* death: player fell off bottom */
-    if (player.y - camY > H + 80) {
-      if (score > best) best = score;
-      overScore.textContent = 'Height: ' + score;
-      overBest.textContent  = 'Best: '   + best;
-      overPanel.classList.remove('hidden');
-      state = 'dead';
-    }
+    /* fall-off-screen death */
+    if (player.y - camY > H + 80) { die(); }
   }
 
-  /* ── Draw ─────────────────────────────────────────────────────────────── */
+  /* ══════════════════════════════════════════════════════════════════════════
+     DRAW
+  ══════════════════════════════════════════════════════════════════════════ */
   function draw() {
     /* background */
     ctx.fillStyle = '#1a1a2e';
     ctx.fillRect(0, 0, W, H);
 
     /* static stars */
-    ctx.fillStyle = 'rgba(255,255,255,0.32)';
-    for (var i = 0; i < 70; i++) {
-      var sx = (i * 179 + 31) % W;
-      var sy = (i * 211 + 17) % H;
-      ctx.fillRect(sx, sy, (i % 5 === 0) ? 2 : 1, (i % 5 === 0) ? 2 : 1);
+    ctx.fillStyle = 'rgba(255,255,255,0.30)';
+    for (var i = 0; i < 80; i++) {
+      ctx.fillRect(
+        (i * 179 + 31) % W,
+        (i * 211 + 17) % H,
+        (i % 5 === 0) ? 2 : 1,
+        (i % 5 === 0) ? 2 : 1
+      );
     }
 
-    /* only draw game objects when a game is running */
+    /* only draw game objects when a game exists */
     if (state !== 'playing' && state !== 'dead') return;
 
-    /* ── pads ── */
+    /* ── pads ─────────────────────────────────────────────────────────────── */
     for (var i = 0; i < pads.length; i++) {
       var p  = pads[i];
-      var sy = p.y - camY;  /* world → screen */
+      var sy = p.y - camY;
       if (sy < -20 || sy > H + 20) continue;
 
-      /* body */
-      if (p.used) {
-        ctx.fillStyle = '#2a2a44';
-      } else if (p.flash > 0) {
-        ctx.fillStyle = '#ffffff';
-      } else {
-        ctx.fillStyle = '#33aaff';
-      }
+      ctx.fillStyle = p.used ? '#252538' : (p.flash > 0 ? '#ffffff' : '#33aaff');
       ctx.fillRect(p.x, sy, p.w, p.h);
-
       if (!p.used) {
-        /* glassy shine strip */
-        ctx.fillStyle = 'rgba(255,255,255,0.50)';
+        ctx.fillStyle = 'rgba(255,255,255,0.48)';
         ctx.fillRect(p.x + 4, sy + 2, p.w - 8, 4);
-        /* bottom shadow */
-        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
         ctx.fillRect(p.x + 4, sy + p.h - 3, p.w - 8, 3);
       }
     }
 
-    /* ── player ── */
+    /* ── coins ───────────────────────────────────────────────────────────── */
+    for (var i = 0; i < coins.length; i++) drawCoin(coins[i]);
+
+    /* ── black holes ─────────────────────────────────────────────────────── */
+    for (var i = 0; i < holes.length; i++) drawHole(holes[i]);
+
+    /* ── player ──────────────────────────────────────────────────────────── */
+    drawPlayer();
+
+    /* ── HUD ─────────────────────────────────────────────────────────────── */
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px monospace';
+    ctx.fillText('HEIGHT: ' + score + ' m', 10, 24);
+    ctx.fillStyle = '#888';
+    ctx.font = '13px monospace';
+    ctx.fillText('BEST: ' + best, 10, 42);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#ffdd44';
+    ctx.font = '13px monospace';
+    ctx.fillText('BOUNCES: ' + player.bounces, W - 10, 24);
+    ctx.fillStyle = '#ffd700';
+    ctx.fillText('COINS: +' + bonus + ' pts', W - 10, 42);
+    ctx.textAlign = 'left';
+
+    /* ── toasts ──────────────────────────────────────────────────────────── */
+    for (var i = 0; i < toasts.length; i++) {
+      var t = toasts[i];
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, t.alpha);
+      ctx.textAlign   = 'center';
+      ctx.font        = 'bold ' + t.size + 'px monospace';
+      ctx.shadowBlur  = 14;
+      ctx.shadowColor = t.color;
+      ctx.fillStyle   = t.color;
+      ctx.fillText(t.text, t.x, t.y);
+      ctx.restore();
+    }
+    ctx.textAlign = 'left';
+  }
+
+  /* ── coin ──────────────────────────────────────────────────────────────── */
+  function drawCoin(coin) {
+    var sx = coin.x;
+    var sy = coin.y - camY;
+    if (sy < -30 || sy > H + 30) return;
+
+    var r = coin.r * (1 + Math.sin(coin.pulse) * 0.08);
+
+    ctx.save();
+    ctx.shadowBlur  = 18;
+    ctx.shadowColor = '#ffd700';
+    ctx.fillStyle   = '#ffd700';
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    /* shine */
+    ctx.fillStyle = 'rgba(255,252,160,0.75)';
+    ctx.beginPath();
+    ctx.arc(sx - r * 0.26, sy - r * 0.26, r * 0.36, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* outline */
+    ctx.strokeStyle = '#aa7700';
+    ctx.lineWidth   = 2;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    /* dollar sign */
+    ctx.fillStyle   = '#7a5500';
+    ctx.font        = 'bold ' + Math.floor(r * 1.15) + 'px monospace';
+    ctx.textAlign   = 'center';
+    ctx.fillText('$', sx, sy + r * 0.38);
+    ctx.textAlign = 'left';
+  }
+
+  /* ── black hole ────────────────────────────────────────────────────────── */
+  function drawHole(hole) {
+    var sx = hole.x;
+    var sy = hole.y - camY;
+    if (sy < -60 || sy > H + 60) return;
+
+    ctx.save();
+
+    /* outer glow ring */
+    ctx.shadowBlur  = 32;
+    ctx.shadowColor = '#aa00ff';
+    ctx.strokeStyle = '#cc44ff';
+    ctx.lineWidth   = 3.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, hole.r + 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+
+    /* dark disk */
+    ctx.fillStyle = '#000';
+    ctx.beginPath();
+    ctx.arc(sx, sy, hole.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* swirling spiral arcs */
+    ctx.strokeStyle = 'rgba(190,70,255,0.8)';
+    ctx.lineWidth   = 2;
+    for (var j = 0; j < 3; j++) {
+      var a = hole.angle + j * (Math.PI * 2 / 3);
+      ctx.beginPath();
+      ctx.arc(sx, sy, hole.r * 0.6, a, a + Math.PI * 0.72);
+      ctx.stroke();
+    }
+
+    /* inner radial gradient overlay */
+    var g = ctx.createRadialGradient(sx, sy, 0, sx, sy, hole.r);
+    g.addColorStop(0,   'rgba(0,0,0,0.97)');
+    g.addColorStop(0.55,'rgba(45,0,65,0.70)');
+    g.addColorStop(1,   'rgba(130,0,190,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(sx, sy, hole.r, 0, Math.PI * 2);
+    ctx.fill();
+
+    /* "AVOID" label */
+    ctx.fillStyle   = 'rgba(210,120,255,0.85)';
+    ctx.font        = '9px monospace';
+    ctx.textAlign   = 'center';
+    ctx.fillText('AVOID', sx, sy + hole.r + 14);
+
+    ctx.restore();
+  }
+
+  /* ── player ────────────────────────────────────────────────────────────── */
+  function drawPlayer() {
     var px = player.x;
-    var py = player.y - camY;   /* world → screen */
+    var py = player.y - camY;
     var cx = px + player.w / 2;
     var cy = py + player.h / 2;
     var r  = player.w / 2;
     var falling = player.vy > 0;
 
-    /* body with glow */
+    /* body + glow */
     ctx.save();
     ctx.shadowBlur  = 20;
     ctx.shadowColor = '#ffdd44';
@@ -354,13 +561,11 @@
     ctx.fillStyle = '#222';
     ctx.beginPath(); ctx.arc(cx - 8, cy - 5, 4.5, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(cx + 8, cy - 5, 4.5, 0, Math.PI * 2); ctx.fill();
-
-    /* eye shine */
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(cx - 6, cy - 7, 1.8, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(cx + 10, cy - 7, 1.8, 0, Math.PI * 2); ctx.fill();
 
-    /* mouth — smile going up, scared-O falling */
+    /* mouth */
     ctx.strokeStyle = '#333';
     ctx.lineWidth   = 2.2;
     ctx.lineCap     = 'round';
@@ -373,36 +578,20 @@
     ctx.stroke();
 
     /* legs */
-    var swing = Math.sin(Date.now() / 80) * 4;
+    var sw = Math.sin(Date.now() / 80) * 4;
     ctx.fillStyle = '#bb7700';
-    ctx.fillRect(cx - 11, cy + r - 2, 8, 10 + (falling ?  swing : 0));
-    ctx.fillRect(cx +  3, cy + r - 2, 8, 10 + (falling ? -swing : 0));
-
-    /* ── HUD ── */
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#fff';
-    ctx.font      = 'bold 16px monospace';
-    ctx.fillText('HEIGHT: ' + score, 10, 26);
-
-    ctx.fillStyle = '#999';
-    ctx.font      = '14px monospace';
-    ctx.fillText('BEST: ' + best, 10, 46);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#ffdd44';
-    ctx.font      = '14px monospace';
-    ctx.fillText('BOUNCES: ' + player.bounces, W - 10, 26);
-    ctx.textAlign = 'left';
+    ctx.fillRect(cx - 11, cy + r - 2, 8, 10 + (falling ?  sw : 0));
+    ctx.fillRect(cx +  3, cy + r - 2, 8, 10 + (falling ? -sw : 0));
   }
 
-  /* ── Main loop ────────────────────────────────────────────────────────── */
+  /* ── main loop ─────────────────────────────────────────────────────────── */
   function loop() {
     update();
     draw();
     requestAnimationFrame(loop);
   }
 
-  loop();
+  loop(); /* starts drawing background + waiting for button click */
 
 }());
 </script>
