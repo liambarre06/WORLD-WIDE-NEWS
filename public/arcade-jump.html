@@ -7,7 +7,7 @@
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
-      background: #0a0a1a;
+      background: #0d0d20;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -16,26 +16,27 @@
       font-family: 'Courier New', monospace;
       color: #fff;
       overflow: hidden;
+      user-select: none;
     }
     h1 {
-      font-size: 1.6rem;
-      letter-spacing: 4px;
+      font-size: 1.5rem;
+      letter-spacing: 5px;
       color: #7efff5;
-      text-shadow: 0 0 12px #7efff5;
-      margin-bottom: 10px;
+      text-shadow: 0 0 14px #7efff5;
+      margin-bottom: 8px;
     }
     #ui {
       display: flex;
-      gap: 40px;
+      gap: 36px;
       margin-bottom: 10px;
-      font-size: 0.9rem;
-      color: #aaa;
+      font-size: 0.85rem;
+      color: #888;
     }
     #ui span { color: #fff; font-weight: bold; }
     canvas {
-      border: 2px solid #7efff540;
-      border-radius: 8px;
-      box-shadow: 0 0 30px #7efff520;
+      border: 2px solid rgba(126,255,245,0.25);
+      border-radius: 10px;
+      box-shadow: 0 0 32px rgba(126,255,245,0.12);
       display: block;
     }
     #overlay {
@@ -43,26 +44,27 @@
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
-      background: rgba(10,10,26,0.92);
+      background: rgba(10,10,26,0.94);
       border: 2px solid #7efff5;
-      border-radius: 12px;
-      padding: 30px 50px;
+      border-radius: 14px;
+      padding: 32px 56px;
       text-align: center;
-      box-shadow: 0 0 40px #7efff540;
+      box-shadow: 0 0 48px rgba(126,255,245,0.3);
     }
-    #overlay h2 { font-size: 1.8rem; color: #7efff5; margin-bottom: 10px; }
-    #overlay p  { color: #ccc; margin-bottom: 20px; font-size: 0.9rem; }
+    #overlay h2 { font-size: 1.9rem; color: #7efff5; margin-bottom: 10px; letter-spacing: 3px; }
+    #overlay p  { color: #bbb; margin-bottom: 22px; font-size: 0.88rem; line-height: 1.6; }
     #overlay button {
       background: #7efff5;
       color: #0a0a1a;
       border: none;
-      padding: 12px 36px;
+      padding: 13px 40px;
       font-size: 1rem;
       font-family: inherit;
       font-weight: bold;
-      border-radius: 6px;
+      border-radius: 7px;
       cursor: pointer;
-      letter-spacing: 2px;
+      letter-spacing: 3px;
+      transition: background 0.15s;
     }
     #overlay button:hover { background: #fff; }
     .hidden { display: none !important; }
@@ -71,7 +73,7 @@
 <body>
   <h1>PAD JUMPER</h1>
   <div id="ui">
-    <div>LEVEL <span id="lvlDisplay">1</span></div>
+    <div>LVL <span id="lvlDisplay">1</span></div>
     <div>HEIGHT <span id="scoreDisplay">0</span></div>
     <div>BEST <span id="bestDisplay">0</span></div>
   </div>
@@ -79,439 +81,403 @@
 
   <div id="overlay">
     <h2>PAD JUMPER</h2>
-    <p>Bounce higher on each pad.<br>Use ← → or A D to steer.</p>
+    <p>Land on pads to bounce higher.<br>Each bounce sends you further up!<br><br>← → or A D to steer</p>
     <button id="startBtn">START</button>
   </div>
 
   <script>
   (() => {
-    const canvas  = document.getElementById('canvas');
-    const ctx     = canvas.getContext('2d');
+    const canvas = document.getElementById('canvas');
+    const ctx    = canvas.getContext('2d');
     const W = canvas.width, H = canvas.height;
 
-    const overlay      = document.getElementById('overlay');
-    const startBtn     = document.getElementById('startBtn');
-    const lvlDisplay   = document.getElementById('lvlDisplay');
-    const scoreDisplay = document.getElementById('scoreDisplay');
-    const bestDisplay  = document.getElementById('bestDisplay');
-
-    let best = 0;
-    let state = 'idle'; // idle | playing | dead
-
-    // ── colours ──────────────────────────────────────────────────────────────
-    const PAD_COLORS = [
-      '#4ef',  // level 1
-      '#4fa',  // level 2
-      '#af4',  // level 3
-      '#fa4',  // level 4
-      '#f84',  // level 5
-      '#f4f',  // level 6
-      '#fff',  // level 7+
+    // Level colours as [r,g,b] so we can do rgba() safely
+    const LEVEL_COLORS = [
+      [68,  238, 255],  // 1 cyan
+      [68,  255, 160],  // 2 green
+      [170, 255, 68],   // 3 lime
+      [255, 210, 50],   // 4 yellow
+      [255, 140, 50],   // 5 orange
+      [255, 80,  210],  // 6 pink
+      [255, 255, 255],  // 7+ white
     ];
-
-    // ── game state ────────────────────────────────────────────────────────────
-    let player, pads, camera, score, level, bounceCount;
-
-    function padColorForLevel(l) {
-      return PAD_COLORS[Math.min(l - 1, PAD_COLORS.length - 1)];
+    function levelColor(lvl) {
+      return LEVEL_COLORS[Math.min(lvl - 1, LEVEL_COLORS.length - 1)];
     }
+    function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
 
+    let best  = 0;
+    let state = 'idle'; // idle | playing | dead
+    let player, pads, camY, score, level, bounces;
+
+    const GRAVITY    = 0.46;
+    const BASE_VY    = -14;   // initial jump velocity
+    const BONUS_VY   = 0.55;  // extra per bounce
+    const MAX_VY     = -30;
+    const MOVE_SPD   = 4.6;
+
+    // ── Input ──────────────────────────────────────────────────────────────────
+    const keys = {};
+    window.addEventListener('keydown', e => {
+      keys[e.key] = true;
+      if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) e.preventDefault();
+    });
+    window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+    // Touch steering
+    let touchStartX = null;
+    canvas.addEventListener('touchstart', e => { touchStartX = e.touches[0].clientX; }, {passive:true});
+    canvas.addEventListener('touchmove',  e => {
+      if (touchStartX === null) return;
+      const dx = e.touches[0].clientX - touchStartX;
+      if (dx < -10) { keys['ArrowLeft'] = true;  keys['ArrowRight'] = false; }
+      else if (dx > 10) { keys['ArrowRight'] = true; keys['ArrowLeft'] = false; }
+    }, {passive:true});
+    canvas.addEventListener('touchend', () => {
+      touchStartX = null;
+      keys['ArrowLeft'] = keys['ArrowRight'] = false;
+    });
+
+    // ── Pad factory ────────────────────────────────────────────────────────────
     function makePad(x, y, lvl) {
-      const baseW = 80;
-      const w = Math.max(30, baseW - lvl * 6);   // pads shrink with level
-      return { x, y, w, h: 14, lvl, hit: false, flash: 0 };
+      const w = Math.max(36, 90 - lvl * 7);
+      return { x, y, w, h: 16, lvl, used: false, flash: 0 };
     }
 
+    // ── Reset ──────────────────────────────────────────────────────────────────
     function resetGame() {
-      bounceCount = 0;
-      score = 0;
-      level = 1;
-      camera = { y: 0 };
+      bounces = 0;
+      score   = 0;
+      level   = 1;
+      camY    = 0;
 
-      // player starts near the bottom centre
       player = {
-        x: W / 2 - 14,
-        y: H - 160,
-        w: 28,
-        h: 32,
+        x: W / 2 - 15,
+        y: H - 190,
+        w: 30, h: 36,
         vx: 0,
-        vy: 0,
-        onGround: false,
-        squish: 1,    // for bounce squish animation
-        squishDir: 0,
-        face: 0,      // 0=right 1=left
+        vy: BASE_VY,  // starts in the air
+        squish: 1.4,  // popping off start
+        squishV: -0.05,
         legPhase: 0,
+        dir: 1,       // 1=right, -1=left
       };
 
-      // seed initial pads
+      // Seed pads: first one wide right under the player start
       pads = [];
+      const start = makePad(W / 2 - 60, H - 130, 1);
+      start.w   = 130;
+      start.used = true;
+      pads.push(start);
 
-      // solid ground pad
-      pads.push(makePad(W / 2 - 50, H - 80, 1));
-      pads[0].w = 120;
-
-      // generate upward pads
-      let lastY = H - 80;
-      for (let i = 0; i < 30; i++) {
-        lastY -= randomBetween(80, 130);
-        const x = randomBetween(20, W - 100);
-        pads.push(makePad(x, lastY, 1));
+      // Pre-fill pads above
+      let topY = H - 130;
+      for (let i = 0; i < 40; i++) {
+        topY -= 75 + Math.random() * 65;
+        const x = 18 + Math.random() * (W - 108);
+        pads.push(makePad(x, topY, 1));
       }
-
-      applyJump(true); // initial jump from ground
     }
 
-    function randomBetween(a, b) { return a + Math.random() * (b - a); }
-
-    // ── physics constants ─────────────────────────────────────────────────────
-    const GRAVITY     = 0.45;
-    const BASE_JUMP   = -13;   // first bounce velocity
-    const JUMP_BONUS  = 0.55;  // added per bounce
-    const MAX_JUMP    = -26;
-    const MOVE_SPEED  = 4.5;
-    const WRAP        = true;  // wrap around screen edges
-
-    // ── input ─────────────────────────────────────────────────────────────────
-    const keys = {};
-    window.addEventListener('keydown', e => { keys[e.key] = true;  });
-    window.addEventListener('keyup',   e => { keys[e.key] = false; });
-
-    // touch / swipe
-    let touchX = null;
-    canvas.addEventListener('touchstart', e => { touchX = e.touches[0].clientX; }, {passive:true});
-    canvas.addEventListener('touchmove',  e => {
-      if (touchX === null) return;
-      const dx = e.touches[0].clientX - touchX;
-      player.vx = Math.sign(dx) * MOVE_SPEED;
-      touchX = e.touches[0].clientX;
-    }, {passive:true});
-    canvas.addEventListener('touchend', () => { touchX = null; });
-
-    function applyJump(initial = false) {
-      const power = initial ? BASE_JUMP : Math.max(MAX_JUMP, BASE_JUMP - bounceCount * JUMP_BONUS);
-      player.vy = power;
-      player.squish = 1.5;
-      player.squishDir = -1;
+    function doJump() {
+      const vy = Math.max(MAX_VY, BASE_VY - bounces * BONUS_VY);
+      player.vy      = vy;
+      player.squish  = 1.45;
+      player.squishV = -0.06;
+      bounces++;
     }
 
-    // ── level & pad generation ────────────────────────────────────────────────
-    function calcLevel(h) { return Math.floor(h / 600) + 1; }
-
+    // ── Pad streaming ──────────────────────────────────────────────────────────
     function ensurePads() {
-      // highest pad y (lowest y value = highest on screen)
-      const top = Math.min(...pads.map(p => p.y));
-      while (top - camera.y > -H * 2) {
-        // generate new pads above current top
-        const newY = top - randomBetween(70, 140);
-        const lvl  = calcLevel(-newY / H);
-        const x    = randomBetween(10, W - 90);
-        pads.push(makePad(x, newY, lvl));
+      // find current topmost pad
+      let topY = pads.length ? Math.min(...pads.map(p => p.y)) : camY;
+
+      // generate pads until 2.5 screens above camera
+      while (topY > camY - H * 2.5) {
+        topY -= 75 + Math.random() * 75;
+        const lvl = Math.min(Math.floor(-topY / (H * 2.5)) + 1, 7);
+        const x   = 18 + Math.random() * (W - 108);
+        pads.push(makePad(x, topY, lvl));
       }
-      // cull pads way below camera
-      pads = pads.filter(p => p.y - camera.y < H + 200);
+
+      // cull pads that have dropped far below the camera
+      pads = pads.filter(p => p.y < camY + H + 400);
     }
 
-    // ── update ────────────────────────────────────────────────────────────────
+    // ── Update ─────────────────────────────────────────────────────────────────
     function update() {
       if (state !== 'playing') return;
 
-      // horizontal movement
-      let moving = false;
+      // Horizontal
       if (keys['ArrowLeft'] || keys['a'] || keys['A']) {
-        player.vx = -MOVE_SPEED;
-        player.face = 1;
-        moving = true;
+        player.vx  = -MOVE_SPD;
+        player.dir = -1;
       } else if (keys['ArrowRight'] || keys['d'] || keys['D']) {
-        player.vx = MOVE_SPEED;
-        player.face = 0;
-        moving = true;
+        player.vx  = MOVE_SPD;
+        player.dir = 1;
       } else {
-        player.vx *= 0.8;
+        player.vx *= 0.78;
       }
 
-      player.legPhase += moving ? 0.25 : 0.1;
+      player.legPhase += 0.18;
 
-      // gravity
+      // Physics
       player.vy += GRAVITY;
       player.x  += player.vx;
       player.y  += player.vy;
 
-      // squish animation
-      if (player.squish !== 1) {
-        player.squish += player.squishDir * 0.08;
-        if (player.squishDir === -1 && player.squish <= 1) { player.squish = 1; player.squishDir = 0; }
-        if (player.squishDir ===  1 && player.squish >= 1) { player.squish = 1; player.squishDir = 0; }
+      // Squish spring
+      player.squishV += (1 - player.squish) * 0.18;
+      player.squishV *= 0.75;
+      player.squish  += player.squishV;
+      if (Math.abs(player.squish - 1) < 0.005 && Math.abs(player.squishV) < 0.005) {
+        player.squish = 1; player.squishV = 0;
       }
 
-      // screen wrap
-      if (WRAP) {
-        if (player.x + player.w < 0)  player.x = W;
-        if (player.x > W)             player.x = -player.w;
+      // Screen wrap
+      if (player.x + player.w < 0) player.x = W;
+      if (player.x > W)            player.x = -player.w;
+
+      // Camera: only scroll upward
+      const camTarget = player.y - H * 0.42;
+      if (camTarget < camY) camY = camTarget;
+
+      // Score
+      const h = Math.round(-(player.y - (H - 190)) / 8);
+      if (h > score) score = h;
+      level = Math.max(1, Math.floor(score / 350) + 1);
+
+      document.getElementById('lvlDisplay').textContent   = level;
+      document.getElementById('scoreDisplay').textContent = score;
+      if (score > best) {
+        best = score;
+        document.getElementById('bestDisplay').textContent = best;
       }
 
-      // camera follows player upward
-      const camTarget = player.y - H * 0.45;
-      if (camTarget < camera.y) camera.y = camTarget;
-
-      // score = max height reached (in pixels above start)
-      const currentHeight = Math.round(-(player.y - (H - 160)) / 10);
-      if (currentHeight > score) score = currentHeight;
-
-      level = calcLevel(score);
-      lvlDisplay.textContent   = level;
-      scoreDisplay.textContent = score;
-      if (score > best) { best = score; bestDisplay.textContent = best; }
-
-      // pad collision (only when falling)
+      // Pad collision — only while falling
       if (player.vy > 0) {
+        const feet = player.y + player.h;
         for (const pad of pads) {
-          const px = player.x, py = player.y + player.h;
+          if (pad.used) continue;
+          const prevFeet = feet - player.vy;
           if (
-            px + player.w > pad.x &&
-            px < pad.x + pad.w &&
-            py >= pad.y &&
-            py <= pad.y + pad.h + player.vy + 2 &&
-            !pad.hit
+            player.x + player.w > pad.x &&
+            player.x < pad.x + pad.w &&
+            prevFeet <= pad.y + pad.h &&
+            feet >= pad.y
           ) {
-            // land on pad
             player.y  = pad.y - player.h;
-            bounceCount++;
-            pad.hit   = true;
-            pad.flash = 15;
-            applyJump();
+            pad.used  = true;
+            pad.flash = 22;
+            doJump();
+            break;
           }
         }
       }
 
-      // tick pad flash
+      // Tick flash
       for (const pad of pads) { if (pad.flash > 0) pad.flash--; }
 
       ensurePads();
 
-      // death: fell below camera bottom
-      if (player.y - camera.y > H + 60) {
+      // Death — fell below camera
+      if (player.y - camY > H + 100) {
         state = 'dead';
-        showOverlay('GAME OVER', `Height: ${score} | Best: ${best}`, 'RETRY');
+        showOverlay('GAME OVER', `Height: ${score}  |  Best: ${best}`, 'RETRY');
       }
     }
 
-    // ── draw ──────────────────────────────────────────────────────────────────
+    // ── Draw ───────────────────────────────────────────────────────────────────
     function draw() {
-      // background gradient
-      const grad = ctx.createLinearGradient(0, 0, 0, H);
-      const t = Math.min(score / 3000, 1);
-      const r1 = Math.round(10  + t * 20);
-      const g1 = Math.round(10  + t * 5);
-      const b1 = Math.round(26  + t * 50);
-      grad.addColorStop(0, `rgb(${r1},${g1},${b1})`);
-      grad.addColorStop(1, `rgb(${r1 + 5},${g1},${b1 - 10})`);
-      ctx.fillStyle = grad;
+      // Background
+      ctx.fillStyle = '#0d0d20';
       ctx.fillRect(0, 0, W, H);
 
-      // stars (parallax)
       drawStars();
 
+      // World space (camera offset)
       ctx.save();
-      ctx.translate(0, -camera.y);
+      ctx.translate(0, -camY);
 
-      // pads
-      for (const pad of pads) {
-        drawPad(pad);
-      }
-
-      // player
+      for (const pad of pads) drawPad(pad);
       drawPlayer();
 
       ctx.restore();
 
-      // HUD altitude bar
-      drawAltBar();
+      drawHUD();
     }
 
-    // Simple deterministic stars based on camera position
     function drawStars() {
-      ctx.save();
-      const layer = Math.floor(camera.y / 200);
-      for (let i = 0; i < 60; i++) {
-        const seed  = (i * 1337 + layer * 31) % 10007;
-        const x     = (seed * 73)  % W;
-        const y     = (seed * 137) % H;
-        const alpha = 0.2 + ((seed % 10) / 10) * 0.6;
-        const size  = 1 + (seed % 3) * 0.5;
-        ctx.fillStyle = `rgba(255,255,255,${alpha})`;
-        ctx.beginPath();
-        ctx.arc(x, y, size, 0, Math.PI * 2);
-        ctx.fill();
+      for (let i = 0; i < 90; i++) {
+        const sx = ((i * 1973) % W);
+        const sy = ((i * 1117) % H);
+        const a  = 0.08 + (i % 6) * 0.07;
+        ctx.fillStyle = `rgba(255,255,255,${a.toFixed(2)})`;
+        ctx.fillRect(sx, sy, i % 3 === 0 ? 2 : 1, i % 3 === 0 ? 2 : 1);
       }
-      ctx.restore();
     }
 
     function drawPad(pad) {
-      const screenY = pad.y - camera.y;
+      const screenY = pad.y - camY;
       if (screenY < -40 || screenY > H + 40) return;
 
-      const color = padColorForLevel(pad.lvl);
-      const glow  = pad.flash > 0 ? '#fff' : color;
+      const c       = levelColor(pad.lvl);
+      const flashing = pad.flash > 0;
+      const glowC   = flashing ? [255, 255, 255] : c;
 
       ctx.save();
-      ctx.shadowBlur  = pad.flash > 0 ? 20 : 8;
-      ctx.shadowColor = glow;
+      ctx.shadowBlur  = flashing ? 28 : 12;
+      ctx.shadowColor = rgba(glowC, 1);
 
-      // pad body
-      const rx = 6;
+      // Main body — solid fill
+      ctx.fillStyle = rgba(c, flashing ? 1.0 : 0.92);
       ctx.beginPath();
-      ctx.moveTo(pad.x + rx, pad.y);
-      ctx.lineTo(pad.x + pad.w - rx, pad.y);
-      ctx.quadraticCurveTo(pad.x + pad.w, pad.y, pad.x + pad.w, pad.y + rx);
-      ctx.lineTo(pad.x + pad.w, pad.y + pad.h - rx);
-      ctx.quadraticCurveTo(pad.x + pad.w, pad.y + pad.h, pad.x + pad.w - rx, pad.y + pad.h);
-      ctx.lineTo(pad.x + rx, pad.y + pad.h);
-      ctx.quadraticCurveTo(pad.x, pad.y + pad.h, pad.x, pad.y + pad.h - rx);
-      ctx.lineTo(pad.x, pad.y + rx);
-      ctx.quadraticCurveTo(pad.x, pad.y, pad.x + rx, pad.y);
-      ctx.closePath();
-
-      ctx.fillStyle = pad.flash > 0 ? '#fff' : color + '55';
+      ctx.roundRect(pad.x, pad.y, pad.w, pad.h, 6);
       ctx.fill();
-      ctx.strokeStyle = glow;
-      ctx.lineWidth   = 2;
-      ctx.stroke();
 
-      // spring coil lines on top
-      const coils = 3;
-      const coilW = pad.w * 0.4;
-      const coilX = pad.x + (pad.w - coilW) / 2;
-      ctx.lineWidth   = 1.5;
-      ctx.strokeStyle = glow + 'aa';
-      for (let c = 0; c < coils; c++) {
-        const cy = pad.y + 2 + c * 3.5;
-        ctx.beginPath();
-        ctx.moveTo(coilX, cy);
-        ctx.lineTo(coilX + coilW, cy);
-        ctx.stroke();
-      }
+      // Top highlight strip (glassy shine)
+      ctx.shadowBlur = 0;
+      ctx.fillStyle  = 'rgba(255,255,255,0.45)';
+      ctx.beginPath();
+      ctx.roundRect(pad.x + 4, pad.y + 3, pad.w - 8, 4, 2);
+      ctx.fill();
+
+      // Bottom edge shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.25)';
+      ctx.fillRect(pad.x + 4, pad.y + pad.h - 4, pad.w - 8, 3);
 
       ctx.restore();
     }
 
     function drawPlayer() {
-      const p = player;
+      const p  = player;
       const cx = p.x + p.w / 2;
       const cy = p.y + p.h / 2;
+      const falling = p.vy > 1;
 
-      // squish: wider when landing, taller when rising
-      const falling = p.vy > 0;
-      const sx = p.squish > 1 ? p.squish * 0.9 : (falling ? 1.0 : 0.85);
-      const sy = p.squish > 1 ? 0.7 : (falling ? 0.9 : 1.1);
+      // Squish: squish ↑ = taller, squish < 1 shouldn't happen much
+      const scaleX = 2 - p.squish;   // wider when squish > 1
+      const scaleY = p.squish;        // taller when squish > 1
+      const bw = p.w * Math.max(0.5, scaleX);
+      const bh = p.h * Math.max(0.5, scaleY);
 
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.scale(p.face === 1 ? -1 : 1, 1);
+      ctx.scale(p.dir, 1); // flip for direction
 
-      // body glow
-      ctx.shadowBlur  = 16;
+      // Body glow
+      ctx.shadowBlur  = 22;
       ctx.shadowColor = '#7efff5';
 
-      // body (rounded rect)
-      const bw = p.w * sx, bh = p.h * sy;
+      // Body
       ctx.fillStyle = '#7efff5';
-      roundRect(ctx, -bw / 2, -bh / 2, bw, bh, 8);
+      ctx.beginPath();
+      ctx.roundRect(-bw / 2, -bh / 2, bw, bh, 9);
       ctx.fill();
 
-      // face
+      // Belly tint
       ctx.shadowBlur = 0;
-      // eye whites
-      ctx.fillStyle = '#0a0a1a';
+      ctx.fillStyle  = 'rgba(0,80,90,0.22)';
       ctx.beginPath();
-      ctx.ellipse(bw * 0.18, -bh * 0.12, bw * 0.12, bh * 0.12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // pupil
-      ctx.fillStyle = '#fff';
-      ctx.beginPath();
-      ctx.ellipse(bw * 0.22, -bh * 0.1, bw * 0.05, bh * 0.05, 0, 0, Math.PI * 2);
+      ctx.roundRect(-bw / 2 + 3, bh * 0.05, bw - 6, bh * 0.42, 6);
       ctx.fill();
 
-      // mouth (smile when going up, o-face when falling)
-      ctx.strokeStyle = '#0a0a1a';
-      ctx.lineWidth = 1.5;
+      // Eye white
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(bw * 0.17, -bh * 0.13, bw * 0.15, bh * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Pupil
+      ctx.fillStyle = '#1a1a2e';
+      ctx.beginPath();
+      ctx.ellipse(bw * 0.2, -bh * 0.1, bw * 0.08, bh * 0.08, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Shine dot
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(bw * 0.23, -bh * 0.14, bw * 0.035, bh * 0.035, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Mouth
+      ctx.strokeStyle = '#0a4a50';
+      ctx.lineWidth   = 1.8;
+      ctx.lineCap     = 'round';
+      ctx.beginPath();
       if (falling) {
-        ctx.beginPath();
-        ctx.arc(0, bh * 0.2, bw * 0.12, 0, Math.PI * 2);
+        // surprised O-face
+        ctx.arc(bw * 0.02, bh * 0.24, bw * 0.1, 0, Math.PI * 2);
         ctx.stroke();
       } else {
-        ctx.beginPath();
-        ctx.arc(bw * 0.05, bh * 0.22, bw * 0.15, 0.1, Math.PI - 0.1);
+        // happy smile
+        ctx.arc(bw * 0.04, bh * 0.18, bw * 0.17, 0.2, Math.PI - 0.2);
         ctx.stroke();
       }
 
-      // legs (little dangly things)
-      const legSwing = Math.sin(p.legPhase) * 6;
-      ctx.fillStyle = '#5bcce0';
-      // left leg
-      ctx.fillRect(-bw * 0.28, bh / 2, bw * 0.18, bh * 0.28 + (falling ? legSwing : 0));
-      // right leg
-      ctx.fillRect( bw * 0.10, bh / 2, bw * 0.18, bh * 0.28 + (falling ? -legSwing : 0));
+      // Legs
+      const swing   = Math.sin(p.legPhase) * 5;
+      const legW    = bw * 0.22;
+      const legBase = bh * 0.28;
+      ctx.fillStyle = '#3ab8cc';
+
+      // Left leg
+      ctx.beginPath();
+      ctx.roundRect(-bw * 0.32, bh / 2, legW, legBase + swing, 4);
+      ctx.fill();
+
+      // Right leg
+      ctx.beginPath();
+      ctx.roundRect(bw * 0.1, bh / 2, legW, legBase - swing, 4);
+      ctx.fill();
 
       ctx.restore();
     }
 
-    function roundRect(ctx, x, y, w, h, r) {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y);
-      ctx.lineTo(x + w - r, y);
-      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-      ctx.lineTo(x + w, y + h - r);
-      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-      ctx.lineTo(x + r, y + h);
-      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-      ctx.lineTo(x, y + r);
-      ctx.quadraticCurveTo(x, y, x + r, y);
-      ctx.closePath();
+    function drawHUD() {
+      // Altitude bar on right edge
+      const bx = W - 15;
+      const by = H * 0.12;
+      const bh = H * 0.68;
+      const fill = Math.min(score / 4000, 1);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.06)';
+      ctx.fillRect(bx, by, 8, bh);
+
+      if (fill > 0) {
+        const g = ctx.createLinearGradient(0, by + bh, 0, by);
+        g.addColorStop(0.0, '#44eeff');
+        g.addColorStop(0.5, '#aaff44');
+        g.addColorStop(1.0, '#ff44ff');
+        ctx.fillStyle = g;
+        ctx.fillRect(bx, by + bh * (1 - fill), 8, bh * fill);
+      }
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+      ctx.lineWidth   = 1;
+      ctx.strokeRect(bx, by, 8, bh);
     }
 
-    function drawAltBar() {
-      const barH  = H * 0.6;
-      const barX  = W - 18;
-      const barY  = H * 0.2;
-      const fill  = Math.min(score / 5000, 1);
-      const fillH = barH * fill;
-
-      ctx.fillStyle = 'rgba(255,255,255,0.08)';
-      ctx.fillRect(barX, barY, 8, barH);
-
-      const grd = ctx.createLinearGradient(0, barY + barH, 0, barY);
-      grd.addColorStop(0, '#4ef');
-      grd.addColorStop(0.5, '#af4');
-      grd.addColorStop(1, '#f4f');
-      ctx.fillStyle = grd;
-      ctx.fillRect(barX, barY + barH - fillH, 8, fillH);
-
-      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(barX, barY, 8, barH);
+    // ── Overlay ────────────────────────────────────────────────────────────────
+    function showOverlay(title, body, btnLabel) {
+      document.querySelector('#overlay h2').textContent       = title;
+      document.querySelector('#overlay p').textContent        = body;
+      document.getElementById('startBtn').textContent         = btnLabel;
+      document.getElementById('overlay').classList.remove('hidden');
     }
 
-    // ── overlay helper ────────────────────────────────────────────────────────
-    function showOverlay(title, body, btnText) {
-      overlay.querySelector('h2').textContent = title;
-      overlay.querySelector('p').textContent  = body;
-      startBtn.textContent = btnText;
-      overlay.classList.remove('hidden');
-    }
-
-    startBtn.addEventListener('click', () => {
-      overlay.classList.add('hidden');
+    document.getElementById('startBtn').addEventListener('click', () => {
+      document.getElementById('overlay').classList.add('hidden');
       resetGame();
       state = 'playing';
     });
 
-    // ── loop ──────────────────────────────────────────────────────────────────
+    // ── Game loop ──────────────────────────────────────────────────────────────
     function loop() {
       update();
       draw();
       requestAnimationFrame(loop);
     }
-
     loop();
   })();
   </script>
